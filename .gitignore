@@ -1,0 +1,13 @@
+# built output: shipped on the Releases page
+*.exe
+*.exe.old
+node_modules/
+lyrics-overlay/release/
+pretzel-overlay/bin/
+pretzel-overlay/obj/
+pretzel-overlay/dist/
+*.log
+
+# separate project, not part of this repo
+soundcloud-spotify.user.js
+SUMMARY.md

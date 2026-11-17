@@ -1,0 +1,47 @@
+﻿<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Pretzel's Lyrics Overlay: synced lyrics floating on the desktop for whatever is playing.
+       A small .NET Framework 4.8 program (built into Windows) around WebView2 (Edge's engine, built into
+       Windows 11). One file: the web pages and the WebView2 libraries are packed inside the .exe.
+       Build: dotnet build -c Release  ->  dist\Pretzel's Lyrics Overlay.exe -->
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net48</TargetFramework>
+    <LangVersion>latest</LangVersion>
+    <Nullable>disable</Nullable>
+    <UseWindowsForms>true</UseWindowsForms>
+    <PlatformTarget>x64</PlatformTarget>
+    <AssemblyName>PretzelsLyricsOverlay</AssemblyName>
+    <RootNamespace>Pretzel</RootNamespace>
+    <ApplicationIcon>assets\icon.ico</ApplicationIcon>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <Version>4.0.2</Version>
+    <Product>Pretzel's Lyrics Overlay</Product>
+    <AssemblyTitle>Pretzel's Lyrics Overlay</AssemblyTitle>
+    <Company>Pretzel</Company>
+    <Copyright></Copyright>
+    <DebugType>none</DebugType>
+    <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
+    <AutoGenerateBindingRedirects>false</AutoGenerateBindingRedirects>
+    <GenerateBindingRedirectsOutputType>false</GenerateBindingRedirectsOutputType>
+    <WebView2Version>1.0.4191.47</WebView2Version>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Web.WebView2" Version="$(WebView2Version)" />
+    <PackageReference Include="Microsoft.Windows.SDK.Contracts" Version="10.0.22621.3233" />
+    <Reference Include="System.Web.Extensions" />
+    <Reference Include="System.Net.Http" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <EmbeddedResource Include="web\*.*" LogicalName="web/%(Filename)%(Extension)" />
+    <EmbeddedResource Include="assets\icon.ico" LogicalName="icon.ico" />
+    <EmbeddedResource Include="$(NuGetPackageRoot)microsoft.web.webview2\$(WebView2Version)\lib\net462\Microsoft.Web.WebView2.Core.dll" LogicalName="lib/Microsoft.Web.WebView2.Core.dll" />
+    <EmbeddedResource Include="$(NuGetPackageRoot)microsoft.web.webview2\$(WebView2Version)\runtimes\win-x64\native\WebView2Loader.dll" LogicalName="lib/WebView2Loader.dll" />
+  </ItemGroup>
+
+  <!-- the finished app: one file with its proper name, in dist\ -->
+  <Target Name="CopyFinished" AfterTargets="Build" Condition="'$(Configuration)' == 'Release'">
+    <Copy SourceFiles="$(TargetPath)" DestinationFiles="$(MSBuildProjectDirectory)\dist\Pretzel's Lyrics Overlay.exe" ContinueOnError="true" />
+  </Target>
+</Project>

@@ -1,0 +1,58 @@
+{
+  "name": "pretzels-lyrics-overlay",
+  "productName": "Pretzel's Lyrics Overlay",
+  "version": "2.1.0",
+  "description": "Synced lyrics for whatever is playing, floating on the desktop above every window.",
+  "main": "main.js",
+  "private": true,
+  "scripts": {
+    "start": "electron .",
+    "test": "set LYRICS_OVERLAY_TEST=1&& electron .",
+    "icon": "node assets/make-icon.js",
+    "dist": "electron-builder --win portable",
+    "build-helper": "media-helper\build.cmd"
+  },
+  "devDependencies": {
+    "electron": "44.7.0",
+    "electron-builder": "26.17.0"
+  },
+  "author": "presl",
+  "build": {
+    "appId": "com.pretzel.lyricsoverlay",
+    "productName": "Pretzel's Lyrics Overlay",
+    "electronVersion": "44.7.0",
+    "electronDist": "node_modules/electron/dist",
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "main.js",
+      "core.js",
+      "preload.js",
+      "preload-settings.js",
+      "overlay.html",
+      "overlay.css",
+      "overlay.js",
+      "aura.js",
+      "settings.html",
+      "settings.css",
+      "settings.js",
+      "assets/icon.png",
+      "package.json",
+      "media.js",
+      "lyrics.js",
+      "palette.js",
+      "media-helper/media-helper.exe"
+    ],
+    "win": {
+      "target": "portable",
+      "icon": "assets/icon.png"
+    },
+    "portable": {
+      "artifactName": "Pretzel's Lyrics Overlay.exe"
+    },
+    "asarUnpack": [
+      "media-helper/media-helper.exe"
+    ]
+  }
+}
