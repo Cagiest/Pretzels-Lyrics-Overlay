@@ -76,16 +76,6 @@ namespace Pretzel
             return pick;
         }
 
-        // Listen together: control the player being followed (it's the one playing the song, checked by Session)
-        GlobalSystemMediaTransportControlsSession following;
-        public async void Play() { try { if (following != null) await following.TryPlayAsync(); } catch (Exception) { } }
-        public async void Pause() { try { if (following != null) await following.TryPauseAsync(); } catch (Exception) { } }
-        public async void Seek(double seconds)
-        {
-            try { if (following != null) await following.TryChangePlaybackPositionAsync(TimeSpan.FromSeconds(Math.Max(0, seconds)).Ticks); }
-            catch (Exception) { }
-        }
-
         async Task Tick()
         {
             if (busy) return;
@@ -93,7 +83,6 @@ namespace Pretzel
             try
             {
                 var session = Choose();
-                following = session;
                 if (session == null)
                 {
                     if (!reportedNone) { reportedNone = true; State?.Invoke(null); }
@@ -169,6 +158,9 @@ namespace Pretzel
 
         // which timing setting a song gets. Windows doesn't say which site a browser is playing, but Spotify's
         // web player gives the album name and YouTube doesn't.
+        // YouTube reports its position 0.7 s ahead of what you hear, so its lyrics come that much later
+        public static double Delay(MediaState s) => TimingKey(s) == "browserOffset" ? 0.7 : 0;
+
         public static string TimingKey(MediaState s)
         {
             if (Regex.IsMatch(s.App ?? "", "spotify", RegexOptions.IgnoreCase)) return "spotifyOffset";

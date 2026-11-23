@@ -11,7 +11,7 @@ It uses Microsoft Edge WebView2, which is already on Windows 10 and 11.
 
 | Folder | What it is |
 | --- | --- |
-| `pretzel-overlay/` | The current version (v4): a small C# / .NET Framework 4.8 app with WebView2 |
+| `pretzel-overlay/` | The current version (v4.3): a small C# / .NET Framework 4.8 app with WebView2 |
 | `lyrics-overlay/` | The older Electron version (v2.1), kept for reference |
 
 Lyrics come from [LRCLIB](https://lrclib.net). Song details come from the Windows media controls, so it works
@@ -25,4 +25,4 @@ with most players: Spotify, SoundCloud in a browser, YouTube and more.
 
 ## License
 
-MIT. See [LICENSE](LICENSE). `pretzel-overlay/web/peerjs.min.js` is PeerJS, under its own MIT license.
+MIT. See [LICENSE](LICENSE).

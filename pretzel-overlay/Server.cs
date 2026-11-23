@@ -1,6 +1,5 @@
-// Listens on http://127.0.0.1:8766 for the LiquidCloud userscript's POST /state (JSON), and POST /together, which
-// the app holds open until it has something for the userscript (Listen together): browsers slow a background tab's
-// timers to once a minute, but answer its network requests straight away. Only those: a web page
+// Listens on http://127.0.0.1:8766 for the LiquidCloud userscript's POST /state (JSON), and POST /spotify (the
+// track open in Spotify's web player, from LiquidCloud there). Only those: a web page
 // can't send a JSON post here without a CORS preflight, which is never answered. A tiny HTTP reader on a socket
 // (Windows' own HTTP listener would need admin rights for 127.0.0.1).
 using System;
@@ -17,14 +16,14 @@ namespace Pretzel
     {
         readonly int port;
         readonly Func<Dictionary<string, object>, string> handle; // runs on the UI thread, returns the reply JSON
-        readonly Func<Dictionary<string, object>, string> together; // runs on the UI thread: the reply, or null to keep waiting
+        readonly Func<Dictionary<string, object>, string> spotify; // POST /spotify: the track open in Spotify's web player
         readonly SynchronizationContext ui;
 
-        public Server(int port, Func<Dictionary<string, object>, string> handle, Func<Dictionary<string, object>, string> together)
+        public Server(int port, Func<Dictionary<string, object>, string> handle, Func<Dictionary<string, object>, string> spotify)
         {
             this.port = port;
             this.handle = handle;
-            this.together = together;
+            this.spotify = spotify;
             ui = SynchronizationContext.Current;
         }
 
@@ -80,8 +79,8 @@ namespace Pretzel
                         if (name == "content-length") int.TryParse(value, out length);
                         if (name == "content-type") contentType = value;
                     }
-                    bool isTogether = request.StartsWith("POST /together ");
-                    if (!(request.StartsWith("POST /state ") || isTogether) || contentType.IndexOf("application/json", StringComparison.OrdinalIgnoreCase) < 0 || length <= 0 || length > 4000000)
+                    bool isSpotify = request.StartsWith("POST /spotify ");
+                    if (!(request.StartsWith("POST /state ") || isSpotify) || contentType.IndexOf("application/json", StringComparison.OrdinalIgnoreCase) < 0 || length <= 0 || length > 4000000)
                     {
                         Reply(stream, "404 Not Found", "");
                         return;
@@ -97,18 +96,15 @@ namespace Pretzel
                     Dictionary<string, object> data;
                     try { data = Json.ReadObject(Encoding.UTF8.GetString(body)); } catch (Exception) { Reply(stream, "400 Bad Request", ""); return; }
                     string reply = "{}";
-                    if (isTogether)
+                    if (isSpotify) ui.Send(_ => reply = spotify(data), null);
+                    else
                     {
-                        // held for up to 25 s until the app has an answer (checked every 150 ms)
-                        string answer = null;
-                        for (var until = DateTime.UtcNow.AddSeconds(25); answer == null && DateTime.UtcNow < until; )
-                        {
-                            ui.Send(_ => answer = together(data), null);
-                            if (answer == null) Thread.Sleep(150);
-                        }
-                        reply = answer ?? "{}";
+                        ui.Send(_ => reply = handle(data), null);
+                        // "hold": the userscript sends its next update as soon as this reply arrives (a background
+                        // tab's timers are slowed, network replies aren't), so the reply waits that long first
+                        double hold = data.Num("hold");
+                        if (hold > 0) Thread.Sleep((int)Math.Min(hold, 1000));
                     }
-                    else ui.Send(_ => reply = handle(data), null);
                     Reply(stream, "200 OK", reply);
                 }
                 catch (Exception) { }

@@ -34,12 +34,12 @@ namespace Pretzel
         readonly HotkeyWindow hotkeys;
         readonly Media media = new Media();
         readonly Spicy spicy;
-        readonly Session session;    // Listen together (Session.cs, web/session.js)
         string spicyStatus = "";
         int spicyRequests;
         readonly Dictionary<int, TaskCompletionSource<(int status, object lyrics)>> spicyWaiting = new Dictionary<int, TaskCompletionSource<(int, object)>>();
         public bool Quitting { get; private set; }
 
+        SpotifyWindow account;   // signed in to Spotify (made when needed)
         readonly string dataFolder;   // %APPDATA%\Pretzel's Lyrics Overlay: settings.json (settings and positions), spotify-ids.json
 
         public App(bool test, string webFolder, string dataFolder, string cacheFolder)
@@ -52,8 +52,6 @@ namespace Pretzel
             Microsoft.Win32.SystemEvents.SessionEnding += (s, e) => settings.Flush();
             Application.ApplicationExit += (s, e) => settings.Flush();
             spicy = new Spicy(dataFolder);
-            session = new Session(HostPlayback, MyPlayback, json => { if (windows.TryGetValue("lyrics", out var w)) w.Post("session", json); },
-                media, settings, spicy, Changed) { scriptConnected = () => (DateTime.UtcNow - scriptSeen).TotalMinutes < 10 };
             using (var s = typeof(App).Assembly.GetManifestResourceStream("icon.ico")) icon = new Icon(s);
 
             tray = new NotifyIcon { Icon = new Icon(icon, SystemInformation.SmallIconSize), Text = Name, Visible = true };
@@ -66,12 +64,13 @@ namespace Pretzel
             hotkeys.Register(2, 'H');
 
             ApplyLogin();
-            var server = new Server(!test ? 8766 : Program.TestSlot == 2 ? 8768 : 8767, FromUserscript, FromUserscriptTogether);
+            int port = !test ? 8766 : Program.TestSlot == 2 ? 8768 : 8767;
+            var server = new Server(port, FromUserscript, FromSpotifyPage);
             server.Start();
 
             var timer = new Timer { Interval = 100 };
             int ticks = 0;
-            timer.Tick += (s, e) => { Hover(); ++ticks; if (ticks % 10 == 0) session.Tick(); if (ticks % 20 == 0) Every2s(); };
+            timer.Tick += (s, e) => { Hover(); ++ticks; if (ticks % 20 == 0) Every2s(); if (ticks % 50 == 0) { var _ = PollSpotify(); } };
             timer.Start();
 
             Start(cacheFolder);
@@ -97,6 +96,8 @@ namespace Pretzel
                 windows[part] = w;
                 w.Start(env, Host + "overlay.html?part=" + part, OverlayShim);
             }
+            if (settings.Bool("spotifySignedIn")) { var _ = StartSpotify(); }
+            if (test && Environment.GetEnvironmentVariable("PRETZEL_SPOTIFY_SIGNIN") == "1") SpotifySignIn(); // testing the sign-in window
             ApplyHidden();
             media.State += FromSystem;
             media.Cover += FromSystemCover;
@@ -346,7 +347,11 @@ namespace Pretzel
         {
             if (system == null || scriptState == null || !Media.IsBrowser(system.App)) return false;
             string mine = Lyrics.Plain(scriptState.Str("title")), theirs = Lyrics.Plain(system.Title);
-            return mine.Length > 0 && theirs.Length > 0 && (mine.Contains(theirs) || theirs.Contains(mine));
+            if (!(mine.Length > 0 && theirs.Length > 0 && (mine.Contains(theirs) || theirs.Contains(mine)))) return false;
+            // the same playback, not just the same name (SoundCloud's "KISS N TELL" upload and Spotify's in
+            // another tab): Windows' position has to agree with the userscript's
+            double scriptPos = scriptState.Num("pos") + (scriptState.Flag("playing") ? (Now - (long)scriptState.Num("at")) / 1000.0 : 0);
+            return Math.Abs(SystemPos() - scriptPos) < 4;
         }
 
         // what the userscript posts to /state: { ver, at, title, artist, pos, playing, palette, cover, lyrics? };
@@ -356,17 +361,12 @@ namespace Pretzel
             if (st == null) return ScriptReply();
             if (st.Flag("playing") && (!scriptPlaying || !ScriptFresh)) scriptPlayedAt = DateTime.UtcNow; // started (or back after going quiet)
             scriptAt = DateTime.UtcNow;
-            scriptSeen = scriptAt;
             scriptState = st;
-            // Listen together: the tab playing (or the first to ask) is the one that follows; never two
-            string tab = st.Str("ver").Split(':')[0];
-            if (st.Flag("playing") && tab.Length > 0) { togetherTab = tab; togetherTabSeen = DateTime.UtcNow; }
             scriptPlaying = st.Flag("playing");
             if (st.TryGetValue("lyrics", out var lyr) && lyr != null) { scriptVer = st.TryGetValue("ver", out var v) ? v : null; scriptLyrics = lyr; }
             if (Pick() == "script")
             {
                 var output = new Dictionary<string, object>(st);
-                if (Json.IsNumber(output.TryGetValue("pos", out var p) ? p : null)) output["pos"] = Convert.ToDouble(p) - settings.Number("soundcloudOffset");
                 if (current != "script" && !output.ContainsKey("lyrics") && scriptLyrics != null) output["lyrics"] = scriptLyrics; // switching back
                 current = "script";
                 ShowState(output);
@@ -377,71 +377,16 @@ namespace Pretzel
         // the reply to the userscript: which lyrics we hold
         string ScriptReply() => Json.Write(new Dictionary<string, object> { ["ver"] = scriptVer });
 
-        DateTime scriptSeen = DateTime.MinValue;               // the userscript's last word, either kind
-        string togetherTab;                                    // the SoundCloud tab that follows a session
-        DateTime togetherTabSeen = DateTime.MinValue;
-        readonly Dictionary<string, DateTime> togetherSince = new Dictionary<string, DateTime>();
-
-        // POST /together { tab, have }, held open by the server: answered with the friend's song when there's a
-        // new one or play/pause changed since "have", else every 3 s with the latest position (null = not yet):
-        // { go: { id, url, search, title, dur, pos, at, playing }, have }
-        string FromUserscriptTogether(Dictionary<string, object> m)
-        {
-            scriptSeen = DateTime.UtcNow;
-            string tab = m.Str("tab"), have = m.Str("have");
-            if (togetherTab == null || (DateTime.UtcNow - togetherTabSeen).TotalSeconds > 60) togetherTab = tab;
-            if (togetherTab == tab) togetherTabSeen = DateTime.UtcNow;
-            var go = session.Mode == "joining" && settings.Text("sessionPlatform") == "soundcloud" && togetherTab == tab ? session.ScriptCommand : null;
-            string key = tab + "|" + have;
-            if (!togetherSince.ContainsKey(key)) { if (togetherSince.Count > 50) togetherSince.Clear(); togetherSince[key] = DateTime.UtcNow; }
-            if (go == null) return null; // nothing to do: the request stays open (it ends after 25 s and comes back)
-            string now = go.Str("id") + "|" + go.Flag("playing");
-            if (now == have && (DateTime.UtcNow - togetherSince[key]).TotalSeconds < 3) return null;
-            togetherSince.Remove(key);
-            return Json.Write(new Dictionary<string, object> { ["go"] = go, ["have"] = now });
-        }
-
         Dictionary<string, object> scriptState;
 
-        /* ---------- Listen together: what's playing, as Session sees it ---------- */
-
-        // what this computer plays now (to send when hosting): the source on show
-        Playback HostPlayback()
-        {
-            if (current == "script" && ScriptFresh && scriptState != null) return ScriptPlayback();
-            if (system == null) return null;
-            var p = SystemPlayback();
-            if (systemTitle.Length > 0) { p.Title = systemTitle; p.Artist = systemArtist; } // the tidied (or LRCLIB's) names
-            return p;
-        }
-
-        // what this computer plays on a platform: SoundCloud from the userscript, the rest from Windows
-        Playback MyPlayback(string platform) =>
-            platform == "soundcloud" ? (ScriptFresh && scriptState != null ? ScriptPlayback() : null) : (system != null ? SystemPlayback() : null);
-
-        Playback ScriptPlayback()
-        {
-            var st = scriptState;
-            return new Playback
-            {
-                Title = st.Str("title"), Artist = st.Str("artist"), Dur = st.Num("duration"), Pos = st.Num("pos"),
-                At = (long)st.Num("at"), Playing = st.Flag("playing"), Url = st.Str("url"), Kind = "soundcloud"
-            };
-        }
-
-        Playback SystemPlayback()
+        // where the song Windows reports is now (it gives the position as of its last update)
+        double SystemPos()
         {
             var s = system;
             long now = Now;
             double pos = s.Pos;
             if (s.Playing && s.At > 1000000000000 && s.At <= now + 1000) pos += (now - s.At) / 1000.0;
-            if (s.Dur > 0) pos = Math.Min(pos, s.Dur);
-            string timing = Media.TimingKey(s);
-            return new Playback
-            {
-                Title = s.Title, Artist = s.Artist, Dur = s.Dur, Pos = pos, At = now, Playing = s.Playing,
-                Kind = timing == "spotifyOffset" ? "spotify" : timing == "browserOffset" ? "youtube" : "other"
-            };
+            return s.Dur > 0 ? Math.Min(pos, s.Dur) : pos;
         }
 
         void SendSystem()
@@ -470,7 +415,7 @@ namespace Pretzel
                 ["at"] = now,
                 ["title"] = systemTitle.Length > 0 ? systemTitle : s.Title,
                 ["artist"] = systemTitle.Length > 0 ? systemArtist : s.Artist,
-                ["pos"] = pos - settings.Number(Media.TimingKey(s)), // + = lyrics later
+                ["pos"] = pos - Media.Delay(s), // YouTube's lyrics come 0.7 s later
                 ["playing"] = s.Playing,
                 ["palette"] = systemPalette
             };
@@ -527,27 +472,123 @@ namespace Pretzel
                 if (found.Str("name").Length > 0) { systemTitle = found.Str("name"); systemArtist = found.Str("by"); }
                 SendSystem();
                 Changed();
-                // then Spicy Lyrics, when there's a key: word-by-word timing replaces LRCLIB's
-                var better = await FindSpicy(s.Title, s.Artist, s.Dur);
-                if (better == null) return;
-                spicyBySong[asked] = (better, systemTitle, systemArtist);
-                if (spicyBySong.Count > 100) spicyBySong.Remove(spicyBySong.Keys.First());
-                if (systemKey != asked) return;
-                systemVer = "sys:" + (++systemCount);
-                systemLyrics = better;
-                Log("spicy: " + better.Str("credit"));
-                SendSystem();
-                Changed();
+                // then Spicy Lyrics, when there's a key: word-by-word timing replaces LRCLIB's. Signed in to
+                // Spotify: first ask it for the exact track.
+                if (account != null && account.SignedIn && Media.TimingKey(s) == "spotifyOffset") await PollSpotify(true);
+                if (systemKey != asked || spicyBySong.ContainsKey(asked)) return;
+                await UseSpicy(s);
                 return;
             }
             SendSystem();
+        }
+
+        bool spicyBusy;
+        async Task UseSpicy(MediaState s)
+        {
+            string asked = s.Key;
+            spicyBusy = true;
+            Dictionary<string, object> better;
+            try { better = await FindSpicy(s.Title, s.Artist, s.Dur); } finally { spicyBusy = false; }
+            if (better == null) return;
+            spicyBySong[asked] = (better, systemTitle, systemArtist);
+            if (spicyBySong.Count > 100) spicyBySong.Remove(spicyBySong.Keys.First());
+            if (systemKey != asked) return;
+            systemVer = "sys:" + (++systemCount);
+            systemLyrics = better;
+            Log("spicy: " + better.Str("credit"));
+            SendSystem();
+            Changed();
+        }
+
+        // Spotify's web player, as LiquidCloud reads it there: the exact track, which the name lookups can miss
+        // (a new release ListenBrainz doesn't know yet). { id, title, artist }
+        string pageSpotifyId = "", pageSpotifyTitle = "", pageSpotifyTried = "";
+        DateTime pageSpotifyAt = DateTime.MinValue;
+
+        // the Spotify window: made on the first sign-in, and at startup when signed in before
+        async Task StartSpotify()
+        {
+            if (account != null || env == null) return;
+            account = new SpotifyWindow(icon, Changed);
+            account.SignedInChanged += () =>
+            {
+                if (settings.Bool("spotifySignedIn") != account.SignedIn) { settings.TrySet("spotifySignedIn", account.SignedIn); SettingsChanged(); }
+                if (account.SignedIn) { var _ = PollSpotify(); }
+            };
+            try { await account.Start(env); } catch (Exception) { }
+        }
+
+        async void SpotifySignIn()
+        {
+            await StartSpotify();
+            account?.SignIn();
+        }
+
+        string pageSpotifySource = "";
+        bool polling;
+
+        // signed in to Spotify: what's playing on the account (every 5 s, and when a song starts)
+        async Task PollSpotify(bool songStarted = false)
+        {
+            if (account == null || !account.SignedIn || polling) return;
+            var s = system;
+            if (s == null || Media.TimingKey(s) != "spotifyOffset") return; // only while Spotify plays here
+            polling = true;
+            try
+            {
+                var now = await account.NowPlaying(songStarted);
+                if (now != null) TakeSpotifyId(now.Value.id, now.Value.name, "your Spotify account", !songStarted);
+            }
+            finally { polling = false; }
+        }
+
+        string FromSpotifyPage(Dictionary<string, object> m)
+        {
+            TakeSpotifyId(m.Str("id"), m.Str("title"), "Spotify's web player", true);
+            return "{}";
+        }
+
+        void TakeSpotifyId(string id, string title, string source, bool retry)
+        {
+            if (id == null || id.Length != 22) return;
+            pageSpotifyId = id;
+            pageSpotifyTitle = title;
+            pageSpotifySource = source;
+            pageSpotifyAt = DateTime.UtcNow;
+            if (!retry) return;
+            // it can arrive after the song's lookup gave up: ask Spicy again with it, once
+            var s = system;
+            if (s != null && s.Key == systemKey && !spicyBySong.ContainsKey(s.Key) && !spicyBusy && pageSpotifyTried != s.Key + "|" + id
+                && PageSpotifyId(s.Title) != null && settings.Text("spicyKey").Trim().Length > 0)
+            {
+                pageSpotifyTried = s.Key + "|" + id;
+                var _ = UseSpicy(s);
+            }
+        }
+
+        string PageSpotifyId(string title)
+        {
+            if (pageSpotifyId.Length != 22 || (DateTime.UtcNow - pageSpotifyAt).TotalMinutes > 10) return null;
+            string a = Lyrics.Plain(pageSpotifyTitle), b = Lyrics.Plain(title);
+            return a.Length > 0 && b.Length > 0 && (a == b || a.Contains(b) || b.Contains(a)) ? pageSpotifyId : null;
         }
 
         async Task<Dictionary<string, object>> FindSpicy(string title, string artist, double dur)
         {
             string key = settings.Text("spicyKey").Trim();
             if (key.Length == 0) { spicyStatus = ""; return null; }
-            var match = await spicy.SpotifyIds(title, artist, dur);
+            string fromPage = PageSpotifyId(title);
+            (List<string> ids, string source, bool saved)? match = null;
+            if (fromPage != null) match = (new List<string> { fromPage }, pageSpotifySource, false);
+            // signed in to Spotify: its own search (YouTube and other players)
+            if (match == null && account != null && account.SignedIn)
+            {
+                var (t, a) = Lyrics.Tidy(title, artist);
+                var ids = await account.Search(t, a, dur);
+                if ((ids == null || ids.Count == 0) && (t != Lyrics.CleanTitle(title) || a != Lyrics.CleanArtist(artist))) ids = await account.Search(Lyrics.CleanTitle(title), "", dur);
+                if (ids != null && ids.Count > 0) match = (ids.Take(3).ToList(), "Spotify search", false);
+            }
+            if (match == null) match = await spicy.SpotifyIds(title, artist, dur);
             if (match == null) { spicyStatus = "Last song: no Spotify match found, so Spicy Lyrics couldn't be asked."; Changed(); return null; }
             foreach (var id in match.Value.ids)
             {
@@ -592,7 +633,6 @@ namespace Pretzel
             Dictionary<string, object> m;
             try { m = Json.ReadObject(json); } catch (Exception) { return; }
             if (m == null) return;
-            if (m.Str("type") == "session") { session.FromPage(m); return; }
             if (m.Str("type") != "spicy") return;
             int req = (int)m.Num("req");
             if (!spicyWaiting.TryGetValue(req, out var wait)) return;
@@ -631,7 +671,7 @@ namespace Pretzel
         string SettingsData() => Json.Write(new Dictionary<string, object>
         {
             ["settings"] = settings.Values, ["song"] = Song(), ["source"] = SourceInfo(), ["version"] = Version, ["spicyStatus"] = spicyStatus,
-            ["session"] = session.Info()
+            ["spotify"] = new Dictionary<string, object> { ["signedIn"] = account != null && account.SignedIn, ["status"] = account?.Status ?? "" }
         });
 
         void OpenSettings()
@@ -669,9 +709,8 @@ namespace Pretzel
                     {
                         case "resetPositions": ResetPositions(); break;
                         case "openUserscript": try { Process.Start(UserscriptPage); } catch (Exception) { } break;
-                        case "sessionHost": session.Host(); break;
-                        case "sessionJoin": session.Join(m.Str("value")); break;
-                        case "sessionStop": session.Stop(); break;
+                        case "spotifySignIn": SpotifySignIn(); break;
+                        case "spotifySignOut": account?.SignOut(); Changed(); break;
                         case "openFolder": try { Process.Start("explorer.exe", "\"" + dataFolder + "\""); } catch (Exception) { } break;
                         case "quit": Quit(); break;
                     }
@@ -682,7 +721,7 @@ namespace Pretzel
 
         void Apply(Dictionary<string, object> patch)
         {
-            bool fit = false, hidden = false, lockChanged = false, offset = false;
+            bool fit = false, hidden = false, lockChanged = false;
             foreach (var pair in patch)
             {
                 if (!settings.TrySet(pair.Key, pair.Value)) continue;
@@ -691,7 +730,6 @@ namespace Pretzel
                     case "lines": case "fontSize": fit = true; break;
                     case "showCover": case "showTitle": case "showArtist": case "hidden": case "infoHidden": hidden = true; break;
                     case "locked": lockChanged = true; break;
-                    case "offset": case "browserOffset": case "spotifyOffset": case "soundcloudOffset": offset = true; break;
                     case "startWithWindows": ApplyLogin(); break;
                     case "spicyKey": spicyStatus = ""; break;
                 }
@@ -699,7 +737,6 @@ namespace Pretzel
             if (fit) FitHeight();
             if (hidden) ApplyHidden();
             if (lockChanged) ApplyLock();
-            if (offset) SendSystem();
             SettingsChanged();
         }
 
@@ -772,12 +809,12 @@ namespace Pretzel
         {
             if (Quitting) return;
             Quitting = true;
-            session.Stop(false);
             settings.Flush();
             tray.Visible = false;
             hotkeys.Dispose();
             foreach (var w in windows.Values) w.Close();
             settingsWindow?.Close();
+            account?.Shutdown();
             ExitThread();
         }
     }
