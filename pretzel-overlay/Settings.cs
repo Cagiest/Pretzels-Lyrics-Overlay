@@ -53,13 +53,9 @@ namespace Pretzel
             ["showTitle"] = true,
             ["showArtist"] = true,
             ["coverSize"] = 44.0,
-            ["offset"] = 0.0,           // seconds; + shows other players' lyrics later
-            ["browserOffset"] = 0.7,    // the same for YouTube (and other browser sites without an album)
-            ["spotifyOffset"] = 0.0,    // Spotify, the app or the web player
-            ["soundcloudOffset"] = 0.0, // SoundCloud through the LiquidCloud userscript
             ["startWithWindows"] = false,
-            ["sessionPlatform"] = "spotifyWeb", // Listen together: where friends' songs play here (spotifyApp | spotifyWeb | youtube | soundcloud)
-            ["spicyKey"] = ""           // your Spicy Lyrics developer key (optional)
+            ["spicyKey"] = "",          // your Spicy Lyrics developer key (optional)
+            ["spotifySignedIn"] = false // signed in to Spotify inside the app (SpotifyWindow.cs): start its window with the app
         };
 
         static Func<object, bool> Range(double min, double max) => v => Json.IsNumber(v) && Convert.ToDouble(v) >= min && Convert.ToDouble(v) <= max;
@@ -92,18 +88,14 @@ namespace Pretzel
             ["showTitle"] = Flag,
             ["showArtist"] = Flag,
             ["coverSize"] = Range(24, 120),
-            ["offset"] = Range(-3, 3),
-            ["browserOffset"] = Range(-3, 3),
-            ["spotifyOffset"] = Range(-3, 3),
-            ["soundcloudOffset"] = Range(-3, 3),
             ["duetSides"] = Flag,
             ["fadeOnHover"] = Flag,
             ["locked"] = Flag,
             ["hidden"] = Flag,
             ["infoHidden"] = Flag,
             ["startWithWindows"] = Flag,
-            ["sessionPlatform"] = OneOf("spotifyApp", "spotifyWeb", "youtube", "soundcloud"),
-            ["spicyKey"] = v => v is string s && s.Length <= 300
+            ["spicyKey"] = v => v is string s && s.Length <= 300,
+            ["spotifySignedIn"] = Flag
         };
 
         public Settings(string file)

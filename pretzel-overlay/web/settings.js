@@ -23,22 +23,17 @@ const SECTIONS = [
         { type: 'range', label: 'Letter bounce length', key: 'letterLength', min: 40, max: 300, unit: '%', show: s => s.lyricMotion !== 'word' },
         { type: 'range', label: 'Word bounce height', key: 'wordBounce', min: 0, max: 200, unit: '%', show: s => s.lyricMotion === 'word' },
         { type: 'range', label: 'Word bounce length', key: 'wordLength', min: 40, max: 300, unit: '%', show: s => s.lyricMotion === 'word' },
-        { type: 'range', label: 'Aura (cover colours)', key: 'aura', min: 0, max: 150, unit: '%', scale: 100 },
-        ...[['Timing: Spotify', 'spotifyOffset'], ['Timing: YouTube', 'browserOffset'], ['Timing: SoundCloud', 'soundcloudOffset'], ['Timing: other apps', 'offset']]
-          .map(([label, key]) => ({ type: 'range', label, key, min: -30, max: 30, scale: 10,
-            format: v => (v === 0 ? 'On time' : `${(Math.abs(v) / 10).toFixed(1)} s ${v > 0 ? 'later' : 'earlier'}`) }))
-    ] },
-    { title: 'Listen together', rows: [
-        { type: 'session' },
-        { type: 'seg', label: "Play friends' songs on", key: 'sessionPlatform', stack: true,
-          options: [['spotifyApp', 'Spotify app'], ['spotifyWeb', 'Spotify web'], ['youtube', 'YouTube'], ['soundcloud', 'SoundCloud']] },
-        { type: 'note', id: 'sessionHelp',
-          text: "Host: share your code and friends hear what you play, at the same moment, on their own platform. Join: type a friend's code. Connects directly between your PCs. SoundCloud needs the LiquidCloud userscript open in a tab." }
+        { type: 'range', label: 'Aura (cover colours)', key: 'aura', min: 0, max: 150, unit: '%', scale: 100 }
     ] },
     { title: 'Spicy Lyrics', rows: [
         { type: 'secret', label: 'Key', key: 'spicyKey', placeholder: 'Your Spicy Lyrics key' },
         { type: 'note', id: 'spicyStatus',
           text: 'Optional: word-by-word lyrics with backing vocals. Make a key at developers.spicylyrics.org and add https://app.pretzel as an allowed website for it. Your key stays on this PC.' }
+    ] },
+    { title: 'Spotify account', rows: [
+        { type: 'spotify', label: 'Account' },
+        { type: 'note', id: 'spotifyStatus',
+          text: "Optional: sign in and the overlay asks Spotify exactly which track you're playing (on any device), so Spicy Lyrics works for every song. Windows only tells it the name. You sign in on Spotify's own page, in a window of the app's; it stays on this PC." }
     ] },
     { title: 'Now playing', rows: [
         { type: 'switch', label: 'Cover', key: 'showCover' },
@@ -54,7 +49,7 @@ const SECTIONS = [
 ];
 
 let settings = {};
-let session = null;
+let spotify = {};
 const updaters = [];
 const notes = {};
 
@@ -136,41 +131,14 @@ const build = () => {
                 line.appendChild(status);
                 line.appendChild(help);
                 notes[row.id] = status;
-            } else if (row.type === 'session') {
-                // Listen together: host, join, or what's happening now
-                line.classList.add('session');
-                line.textContent = '';
-                const top = el('div', 'session-top');
-                const label = el('span', 'label', 'Not in a session');
-                const code = el('span', 'session-code');
-                const host = el('button', 'button', 'Host');
-                const input = el('input', 'session-input');
-                input.placeholder = "Friend's code";
-                input.spellcheck = false;
-                input.maxLength = 12;
-                const join = el('button', 'button', 'Join');
-                const leave = el('button', 'button', 'Stop');
-                [host, join, leave].forEach(b => { b.type = 'button'; });
-                host.addEventListener('click', () => api.action('sessionHost'));
-                join.addEventListener('click', () => { if (input.value.trim()) api.action('sessionJoin', input.value.trim()); });
-                input.addEventListener('keydown', (e) => { if (e.key === 'Enter') join.click(); });
-                leave.addEventListener('click', () => api.action('sessionStop'));
-                const status = el('div', 'status');
-                top.append(label, code, host, input, join, leave);
-                line.append(top, status);
+            } else if (row.type === 'spotify') {
+                // signed in to Spotify or not (SpotifyWindow.cs)
+                const b = el('button', 'button', 'Sign in');
+                b.type = 'button';
+                b.addEventListener('click', () => api.action(spotify.signedIn ? 'spotifySignOut' : 'spotifySignIn'));
+                line.appendChild(b);
                 updaters.push(() => {
-                    const s = session || {};
-                    const mode = s.mode || '';
-                    label.textContent = mode === 'hosting' ? 'Hosting · your code' : mode === 'joining' ? 'Listening with' : 'Not in a session';
-                    code.textContent = mode ? (s.code || '').toUpperCase() : '';
-                    code.hidden = !mode;
-                    host.hidden = !!mode;
-                    input.hidden = join.hidden = !!mode;
-                    leave.hidden = !mode;
-                    leave.textContent = mode === 'hosting' ? 'Stop' : 'Leave';
-                    const who = mode === 'hosting' ? `${s.listeners || 0} listening. ` : '';
-                    status.textContent = who + (s.status || '');
-                    status.hidden = !status.textContent;
+                    b.textContent = spotify.signedIn ? 'Sign out' : 'Sign in';
                 });
             } else if (row.type === 'button') {
                 const b = el('button', 'button', row.text);
@@ -211,10 +179,11 @@ const showSong = (song, source) => {
 
 const render = (data) => {
     settings = data.settings;
-    session = data.session;
+    spotify = data.spotify || {};
     updaters.forEach(fn => fn());
     showSong(data.song, data.source);
     if (notes.spicyStatus) notes.spicyStatus.textContent = data.spicyStatus || '';
+    if (notes.spotifyStatus) notes.spotifyStatus.textContent = spotify.status || '';
     document.getElementById('version').textContent = `Version ${data.version}`;
 };
 
