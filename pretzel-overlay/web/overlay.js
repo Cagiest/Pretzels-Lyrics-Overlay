@@ -20,6 +20,8 @@ let lineEls = [];
 // last reported playback position (already corrected by the script's timing offsets)
 let clock = { pos: 0, playing: false, at: 0, seen: 0 };
 let shownSig = '';          // which lines were active last time the classes were set
+let wasActive = [];         // the lines being sung last frame
+const settling = new Map(); // lines that just ended -> when (ms): their letters ease back down, then rest
 let auraWant = null;        // where the words in focus are, for the aura: { x, y, w, h } in #view
 let palette = '';
 
@@ -169,6 +171,8 @@ const build = () => {
     lineEls.push(credit);
     fitLetters();
     shownSig = '';
+    wasActive = [];
+    settling.clear();
     column.style.transition = 'none';
     requestAnimationFrame(() => { column.style.transition = ''; });
 };
@@ -299,8 +303,20 @@ const tick = (now) => {
     lastFrameTime = time;
     Aura.frame(auraWant, settings.aura || 0, input, dt);
 
-    // words of the lines being sung: fill, lift, grow and glow
-    active.forEach((i) => {
+    // a line that stops being sung (it ended, the next one began, or a seek) may stop mid-bounce: it eases
+    // back down over 0.3 s and ends with every letter at rest
+    wasActive.forEach((i) => { if (!active.includes(i)) settling.set(i, now); });
+    active.forEach((i) => settling.delete(i));
+    wasActive = active;
+    const moving = active.map((i) => [i, 1]);
+    settling.forEach((since, i) => {
+        const k = Math.min(1, (now - since) / 300);
+        moving.push([i, 1 - easeOut(k)]);
+        if (k >= 1) settling.delete(i);
+    });
+
+    // words of the lines being sung: fill, lift, grow and glow (times "f": 1 while sung, down to 0 settling)
+    moving.forEach(([i, f]) => {
         const el = lineEls[i];
         const words = lines[i].words;
         if (!el || !el._words || !words) return;
@@ -322,7 +338,7 @@ const tick = (now) => {
                 if (time < word.t) { s = 0.965; y = 0.6; g = 0; }
                 else if (since <= 0) { const k = easeOut(p); s = 0.965 + 0.075 * k; y = 0.6 - 3.2 * k; g = 0.25 + 0.75 * k; }
                 else { const back = easeOut(Math.min(1, since / (0.7 * stretch))); s = 1.04 - 0.04 * back; y = -2.6 + 2.6 * back; g = 1 - 0.8 * back; }
-                wordScale = 1 + (s - 1) * height; wordLift = y * height; wordGlow = g;
+                wordScale = 1 + (s - 1) * height * f; wordLift = y * height * f; wordGlow = g;
             }
             const wordKey = `${Math.round(wordScale * 1000)}|${Math.round(wordLift * 50)}`;
             if (entry.shown !== wordKey) {
@@ -339,10 +355,10 @@ const tick = (now) => {
                 if (!byWord) {
                     const u = (time - (start + share / 2)) / half;
                     const bump = Math.abs(u) >= 1 ? 0 : (1 + Math.cos(Math.PI * u)) / 2;
-                    scale = 1 + 0.06 * bump * height;
-                    lift = -3.4 * bump * height;
+                    scale = 1 + 0.06 * bump * height * f;
+                    lift = -3.4 * bump * height * f;
                     // sung letters keep a soft glow; the one under the sweep glows brightest
-                    glow = Math.max(bump, progress >= 1 ? 0.3 : progress * 0.3);
+                    glow = Math.max(bump * f, progress >= 1 ? 0.3 : progress * 0.3);
                 }
                 const key = `${Math.round(progress * 100)}|${Math.round(scale * 1000)}|${Math.round(lift * 50)}|${Math.round(glow * 100)}`;
                 if (letter.shown === key) return;
