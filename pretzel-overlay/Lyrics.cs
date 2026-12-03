@@ -62,12 +62,31 @@ namespace Pretzel
             var list = new List<(string, string)> { (CleanTitle(title), CleanArtist(artist)) };
             var dash = Regex.Split(CleanTitle(title), @"\s+[-–—]\s+");
             if (dash.Length == 2) { list.Add((dash[1], dash[0])); list.Add((dash[0], dash[1])); } // "Artist - Title", or "Title - Artist"
+            // several artists ("Leslie Odom Jr., Anthony Ramos, …, Original Broadway Cast of Hamilton"): the first alone too
+            foreach (var (t, a) in list.ToList())
+            {
+                var many = Artists(a);
+                if (many.Count > 1) list.Add((t, many[0]));
+            }
             foreach (var (t, a) in list.ToList())
             {
                 string plain = Regex.Replace(t, @"\s*[(\[]?(?:feat|ft|with)\.?\s[^)\]]*[)\]]?", "", RegexOptions.IgnoreCase).Trim();
                 if (plain.Length > 0 && plain != t) list.Add((plain, a));
             }
             return list.Where(c => c.Item1.Length > 0 && c.Item2.Length > 0).ToList();
+        }
+
+        // a list of artists, split ("A, B & C feat. D")
+        static List<string> Artists(string a) =>
+            Regex.Split(a ?? "", @"\s*(?:[,;&/]|\s(?:feat\.?|ft\.?|with|x)\s)\s*", RegexOptions.IgnoreCase).Select(x => x.Trim(' ', '"', '\'')).Where(x => Plain(x).Length > 0).ToList();
+
+        // the same artist(s): one name inside the other, or any one artist of either list named in the other
+        static bool SameArtist(string theirs, string ours)
+        {
+            string t = Plain(theirs), o = Plain(ours);
+            if (t.Length == 0 || o.Length == 0) return false;
+            if (t.Contains(o) || o.Contains(t)) return true;
+            return Artists(ours).Any(x => Plain(x).Length > 2 && t.Contains(Plain(x))) || Artists(theirs).Any(x => Plain(x).Length > 2 && o.Contains(Plain(x)));
         }
 
         public static string Plain(string s)
@@ -145,7 +164,7 @@ namespace Pretzel
                         var found = await Ask("https://lrclib.net/api/search?" + Query(("track_name", t), ("artist_name", a))) as object[];
                         hit = (found ?? new object[0]).OfType<Dictionary<string, object>>().FirstOrDefault(r =>
                             r.Str("syncedLyrics").Length > 0 && Plain(r.Str("trackName")) == Plain(t)
-                            && (Plain(r.Str("artistName")).Contains(Plain(a)) || Plain(a).Contains(Plain(r.Str("artistName"))))
+                            && SameArtist(r.Str("artistName"), a)
                             && (!(dur > 0) || r.Num("duration") == 0 || Math.Abs(r.Num("duration") - dur) <= 4));
                     }
                     if (hit != null && hit.Str("syncedLyrics").Length > 0)
