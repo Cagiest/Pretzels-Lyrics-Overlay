@@ -1,28 +1,9 @@
 # Pretzel's Lyrics Overlay
 
-Synced lyrics for whatever is playing, floating on your Windows desktop above every window.
+Lyric overlay.
+
+Functions by converting what Windows Media is currently playing to a Spotify Track ID, then using your own Spicy Lyrics key to load the TTML
 
 ## Download
 
-Grab `Pretzel's Lyrics Overlay.exe` from the [Releases](../../releases) page and run it. No install needed.
-It uses Microsoft Edge WebView2, which is already on Windows 10 and 11.
-
-## What's in this repo
-
-| Folder | What it is |
-| --- | --- |
-| `pretzel-overlay/` | The current version (v4.3): a small C# / .NET Framework 4.8 app with WebView2 |
-| `lyrics-overlay/` | The older Electron version (v2.1), kept for reference |
-
-Lyrics come from [LRCLIB](https://lrclib.net). Song details come from the Windows media controls, so it works
-with most players: Spotify, SoundCloud in a browser, YouTube and more.
-
-## Build it yourself
-
-**Current version:** `cd pretzel-overlay` then `dotnet build -c Release`
-
-**Electron version:** `cd lyrics-overlay`, then `npm install` and `npm start`
-
-## License
-
-MIT. See [LICENSE](LICENSE).
+[Releases](../../releases)
