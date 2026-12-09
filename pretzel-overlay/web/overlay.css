@@ -238,6 +238,20 @@ body[data-align="center"].duet .line.right {
     color: rgba(255, 255, 255, 0.55);
 }
 
+/* the uploader and maker: links (clickable while the overlay is unlocked) */
+.line.credit a {
+    color: inherit;
+    text-decoration: underline;
+    text-decoration-color: rgba(255, 255, 255, 0.3);
+    text-underline-offset: 0.15em;
+    cursor: pointer;
+    -webkit-app-region: no-drag;
+}
+
+.line.credit a:hover {
+    color: rgba(255, 255, 255, 0.9);
+}
+
 .w {
     display: inline-block;
     white-space: nowrap;

@@ -14,7 +14,7 @@
     <RootNamespace>Pretzel</RootNamespace>
     <ApplicationIcon>assets\icon.ico</ApplicationIcon>
     <ApplicationManifest>app.manifest</ApplicationManifest>
-    <Version>4.3.3</Version>
+    <Version>4.3.4</Version>
     <Product>Pretzel's Lyrics Overlay</Product>
     <AssemblyTitle>Pretzel's Lyrics Overlay</AssemblyTitle>
     <Company>Pretzel</Company>

@@ -118,7 +118,12 @@ namespace Pretzel
             s.IsPasswordAutosaveEnabled = false;
             s.IsGeneralAutofillEnabled = false;
             web.NavigationStarting += (o, e) => { if (!e.Uri.StartsWith(Host)) e.Cancel = true; };
-            web.NewWindowRequested += (o, e) => e.Handled = true;
+            // only the lyrics credit's links (Spicy Lyrics profiles) leave the app, in the default browser
+            web.NewWindowRequested += (o, e) =>
+            {
+                e.Handled = true;
+                if (e.Uri.StartsWith("https://spicylyrics.org/")) { try { Process.Start(e.Uri); } catch (Exception) { } }
+            };
         }
 
         // the overlay pages' window.overlay (they were written for Electron's preload)

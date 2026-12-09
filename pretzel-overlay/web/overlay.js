@@ -166,7 +166,24 @@ const build = () => {
     // the source's credit, shown after the last line (Spicy Lyrics asks for attribution)
     const credit = document.createElement('div');
     credit.className = 'line credit';
-    credit.textContent = lyrics.credit || '';
+    if (Array.isArray(lyrics.creditParts)) {
+        // the uploader and maker link to their Spicy Lyrics pages (the app opens them in the browser)
+        lyrics.creditParts.forEach((part) => {
+            if (!part || !part.text) return;
+            if (part.url) {
+                const link = document.createElement('a');
+                link.href = part.url;
+                link.target = '_blank';
+                link.rel = 'noopener';
+                link.textContent = part.text;
+                credit.appendChild(link);
+            } else {
+                credit.appendChild(document.createTextNode(part.text));
+            }
+        });
+    } else {
+        credit.textContent = lyrics.credit || '';
+    }
     column.appendChild(credit);
     lineEls.push(credit);
     fitLetters();
